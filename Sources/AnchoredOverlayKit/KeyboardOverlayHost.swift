@@ -17,6 +17,10 @@ public struct OverlayPlacementState: Equatable, Sendable {
   private let keyboards = NSMapTable<UIWindow, KeyboardState>.weakToStrongObjects()
   private weak var activeSource: UIWindow?
   private(set) var revision: UInt = 0
+  /// The latest keyboard animation (from a will-change notification), so geometry can be
+  /// committed to Core Animation on the keyboard's own duration and curve.
+  struct KeyboardAnimation { let duration: TimeInterval; let curve: UInt; let moved: Bool; let time: CFTimeInterval }
+  private(set) var lastAnimation: KeyboardAnimation?
 
   private final class KeyboardState: NSObject {
     let frame: CGRect
@@ -59,6 +63,13 @@ public struct OverlayPlacementState: Equatable, Sendable {
   }
   @objc private func keyboardChanged(_ notification: Notification) {
     defer { revision &+= 1 }
+    if notification.name == UIResponder.keyboardWillChangeFrameNotification, let info = notification.userInfo,
+       let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue,
+       let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue {
+      let begin = info[UIResponder.keyboardFrameBeginUserInfoKey] as? CGRect
+      let end = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+      lastAnimation = KeyboardAnimation(duration: duration, curve: curve, moved: begin != end, time: CACurrentMediaTime())
+    }
     // Notifications do not identify a scene. Attribute only to an unambiguous
     // local editor; never copy a global rectangle into every scene.
     guard (notification.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool) != false else { return }

@@ -84,6 +84,9 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   private struct KeyboardRide { var from: [CGFloat]; var to: [CGFloat]; var start: CGFloat; var end: CGFloat }
   private var ride: KeyboardRide?
   private var traceProbeFrames = 0
+  /// Geometry handed to Core Animation for an editing transition (see `commitEditingMotion`).
+  private var committedGoal: [CGFloat]?
+  private var committedGeneration = 0
 
   public override init() {
     super.init()
@@ -220,6 +223,9 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
       view.allowsKeyboardOverlap = false
       updateLayout(layout, transition: transition)
     }
+    // In the app window already: focus now, so a keyboard it raises shapes this motion.
+    focusEditorIfReady()
+    if transition == .spring { commitEditingMotion() }
   }
 
   /// Hands focus back (see `beginEditing`), restores the keyboard policy and moves to `layout`.
@@ -230,6 +236,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     stopEditing()
     if let appearance { update(layout: layout, appearance: appearance, transition: transition) }
     else { updateLayout(layout, transition: transition) }
+    if transition == .spring { commitEditingMotion() }
   }
 
   /// Restores focus and the keyboard policy without moving the panel.
@@ -473,7 +480,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   }
 
   fileprivate func tick(_ link: CADisplayLink) {
-    if let trace, lastTick != 0, link.timestamp - lastTick > 0.025 {
+    if let trace, lastTick != 0, link.timestamp - lastTick > max(0.025, 1.5 * (link.targetTimestamp - link.timestamp)) {
       trace.event("stall \(Int((link.timestamp - lastTick) * 1000))ms")
     }
     if let trace, let source {
@@ -507,6 +514,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     }
     guard surface != nil, motion.count == Self.components, target.count == Self.components else { return }
     if closing { updateClosingDestination() }
+    if let goal = committedGoal, closing || Array(target[0...3]) != goal { interruptCommittedMotion() }
     let contentMoving = (surface?.content as? OverlayContentTransition)?.overlayTransitionActive == true
     if !contentMoving && zip(motion, target).allSatisfy({ $0.value == $1 && $0.velocity == 0 }) {
       ride = nil
@@ -543,13 +551,79 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   /// the last few points of its motion: the window change (and the focus after it) is then
   /// invisible, without waiting out the spring's long, nearly still tail.
   private func releaseKeyboardHostIfSettled() {
-    guard rehostPending, !rehostReady, !closing, motion.count == Self.components, target.count == Self.components,
-          let source,
+    guard rehostPending, !rehostReady, !closing, committedGoal == nil,
+          motion.count == Self.components, target.count == Self.components, let source,
           (0...3).allSatisfy({ abs(motion[$0].value - target[$0]) < 6 && abs(motion[$0].velocity) < 150 }) else { return }
     if let keyboard = host.keyboardFrame(in: source), motion[1].value + motion[3].value > keyboard.minY + 0.5 { return }
     rehostReady = true
     refreshNeeded = true
     trace?.event("settled, release keyboard host")
+  }
+
+  /// Editing transitions hand their geometry to Core Animation (iOS 26+): the motion plays in
+  /// the render server, so the main-thread stall of the focus change around it (tens to hundreds
+  /// of milliseconds of keyboard work) no longer freezes it. It is committed and flushed before
+  /// that work runs. A keyboard animating in this same turn sets the duration and curve, so
+  /// the panel moves with it; otherwise the geometry spring's. Retargeting or closing reads the
+  /// on-screen frame back and resumes per-frame motion.
+  private func commitEditingMotion() {
+    guard #available(iOS 26.0, *), !UIAccessibility.isReduceMotionEnabled, surface != nil, !closing,
+          motion.count == Self.components else { return }
+    if committedGoal != nil { interruptCommittedMotion() }
+    geometrySnapshot = captureGeometry()
+    refresh()
+    guard let view = surface, !closing, target.count == Self.components,
+          motion[5].value >= 0.99, (0...3).contains(where: { abs(motion[$0].value - target[$0]) > 0.5 }) else { return }
+    ride = nil
+    for index in [0, 1, 2, 3, 4, 6, 7, 9] { motion[index] = OverlaySpring(value: target[index]) }
+    let goal = Array(target[0...3])
+    committedGoal = goal
+    committedGeneration += 1
+    let generation = committedGeneration
+    // Content takes its destination allocation now, unanimated (as per-frame motion does), and
+    // pending content layout (a header that just changed) settles first: only the panel's frame,
+    // glass and clip move.
+    UIView.performWithoutAnimation {
+      view.panel.layoutIfNeeded()
+      view.content.layoutIfNeeded()
+    }
+    let animations = { [self] in applyMotion(animatingGeometry: true) }
+    let completion: (Bool) -> Void = { [weak self] _ in
+      guard let self, self.committedGeneration == generation, self.committedGoal != nil else { return }
+      self.committedGoal = nil
+      self.refreshNeeded = true
+      self.surface?.panel.renderBoundaryHighlights()
+      self.trace?.event("committed motion done")
+    }
+    if let keyboard = host.lastAnimation, keyboard.moved, keyboard.duration > 0.05,
+       CACurrentMediaTime() - keyboard.time < 0.1 {
+      trace?.event("commit keyboard \(Int(keyboard.duration * 1000))ms c\(keyboard.curve)")
+      UIView.animate(withDuration: keyboard.duration, delay: 0,
+                     options: [UIView.AnimationOptions(rawValue: keyboard.curve << 16), .allowUserInteraction],
+                     animations: animations, completion: completion)
+    } else {
+      trace?.event("commit spring")
+      UIView.animate(springDuration: spring.response, bounce: max(0, 1 - spring.dampingFraction),
+                     initialSpringVelocity: 0, delay: 0, options: [.allowUserInteraction],
+                     animations: animations, completion: completion)
+    }
+    // Hand it to the render server before the focus change's queued work runs.
+    CATransaction.flush()
+  }
+
+  /// Per-frame motion takes over from where the committed motion is on screen.
+  private func interruptCommittedMotion() {
+    guard committedGoal != nil else { return }
+    committedGoal = nil
+    committedGeneration += 1
+    guard let view = surface, motion.count == Self.components else { return }
+    if let shown = view.panel.layer.presentation()?.frame, shown.width.isFinite, shown.height.isFinite {
+      let values = [shown.minX, shown.minY, shown.width, shown.height]
+      for index in 0...3 { motion[index] = OverlaySpring(value: values[index]) }
+    }
+    view.panel.removeGeometryAnimations()
+    trace?.event("committed motion interrupted")
+    beginMotionClock()
   }
 
   /// Idle callbacks only watch geometry. Over the keyboard they also keep the surface above
@@ -564,7 +638,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   /// it as one piece and arrives with it. Other components keep the spring. Returns whether
   /// geometry was driven this frame.
   private func rideKeyboard(elapsed: CGFloat) -> Bool {
-    guard !closing, !UIAccessibility.isReduceMotionEnabled, motion.count == Self.components,
+    guard !closing, committedGoal == nil, !UIAccessibility.isReduceMotionEnabled, motion.count == Self.components,
           target.count == Self.components, motion[5].value >= 0.99, let flight = keyboardProbe.flight else {
       if let ride, motion.count == Self.components, target.count == Self.components,
          Array(target[0...3]) == ride.to {
@@ -595,16 +669,18 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     return true
   }
 
-  private func applyMotion(elapsed: CGFloat = 0) {
+  private func applyMotion(elapsed: CGFloat = 0, animatingGeometry: Bool = false) {
     guard let view = surface, motion.count == Self.components else { return }
     let rect = CGRect(x: motion[0].value, y: motion[1].value,
                       width: max(0, motion[2].value), height: max(0, motion[3].value))
-    // No Core Animation geometry interpolation: visible and hit-test bounds are
-    // identical at every tick, including interruptions and shrinking panels.
+    // No Core Animation geometry interpolation (except committed editing motion): visible and
+    // hit-test bounds are identical at every tick, including interruptions and shrinking panels.
     let presence = min(1, max(0, motion[5].value))
     var clearance: CGFloat = 0
     var topClearance: CGFloat = 0
-    UIView.performWithoutAnimation {
+    // Committed motion runs this inside an animation block so the frame, glass and clip animate
+    // in the render server; everything else here is unchanged then and so does not animate.
+    let geometry: () -> Void = { [self] in
       view.panel.frame = rect
       var radii = OverlayRadii(top: motion[4].value, bottomLeft: motion[7].value, bottomRight: motion[7].value)
       let weight = min(1, max(0, motion[6].value))
@@ -630,6 +706,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
         anchor?.alpha = anchorAlpha * (1 - overlayBlend(presence, from: 0, to: 0.25))
       }
     }
+    if animatingGeometry { geometry() } else { UIView.performWithoutAnimation(geometry) }
     // Geometry writes must be synchronous, but effect adapters need UIKit's
     // animation environment to interpolate their externally driven progress.
     view.panel.renderContent(presence: presence, elapsed: elapsed,
@@ -1019,6 +1096,12 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
       shapeMask.frame = bounds
       shapeMask.path = radii.path(in: bounds).cgPath
       layer.mask = shapeMask
+    }
+  }
+  /// Drops committed (Core Animation) geometry so per-frame motion owns it again.
+  func removeGeometryAnimations() {
+    for view in [self, clip, backdrop].compactMap({ $0 }) + fadingBackdrops.map(\.view) {
+      view.layer.removeAllAnimations()
     }
   }
   func setClosingRepresentation(_ representation: UIView) {
