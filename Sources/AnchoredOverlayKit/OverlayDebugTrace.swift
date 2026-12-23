@@ -43,7 +43,9 @@ import UIKit
   }
 
   private func place(_ label: UILabel, in window: UIWindow, origin: CGPoint) {
-    if label.superview !== window || window.subviews.last !== label { window.addSubview(label) }
+    // Add once; never reorder. Reordering every frame fought the overlay's keep-on-top check in
+    // the keyboard window and itself cost frames.
+    if label.superview !== window { window.addSubview(label) }
     let size = label.sizeThatFits(CGSize(width: window.bounds.width * 0.62, height: .greatestFiniteMagnitude))
     UIView.performWithoutAnimation { label.frame = CGRect(origin: origin, size: size) }
   }

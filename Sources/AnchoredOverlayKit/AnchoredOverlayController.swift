@@ -83,6 +83,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   private let keyboardProbe = OverlayKeyboardProbe()
   private struct KeyboardRide { var from: [CGFloat]; var to: [CGFloat]; var start: CGFloat; var end: CGFloat }
   private var ride: KeyboardRide?
+  private var traceProbeFrames = 0
 
   public override init() {
     super.init()
@@ -484,6 +485,8 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
       // Focus first: a keyboard it raises is then part of this frame's geometry.
       focusEditorIfReady()
       let snapshot = captureGeometry()
+      if let trace, snapshot?.keyboardFrame != geometrySnapshot?.keyboardFrame { traceProbeFrames = 3; trace.event("kb \(snapshot?.keyboardFrame.map { Int($0.minY) } ?? -1)") }
+      if traceProbeFrames > 0, let trace { traceProbeFrames -= 1; trace.event(keyboardProbe.state) }
       if refreshNeeded || snapshot != geometrySnapshot {
         geometrySnapshot = snapshot
         refresh()
