@@ -11,9 +11,6 @@ public struct OverlayLayout: Equatable, Sendable {
     case fixed(CGFloat)
     case content(max: CGFloat)
     case viewportFraction(CGFloat)
-    /// The usable height between the top boundary and the safe-area or keyboard bottom,
-    /// capped at `max`. Follows the keyboard as it moves.
-    case available(max: CGFloat = .greatestFiniteMagnitude)
   }
   public enum Position: Equatable, Sendable {
     /// Leading edge at the anchor's leading edge, vertically centered on the anchor.

@@ -184,9 +184,8 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   public var isEditing: Bool { editorSavedOverlap != nil }
 
   /// Edit inside the panel, e.g. a search field. The panel moves to `layout` above the
-  /// keyboard (keyboard overlap is off while editing; `.available(max:)` heights fill the
-  /// space above it), and `responder` becomes first responder once the surface is in the
-  /// app window. A panel hosted over a visible keyboard finishes its motion there first, so
+  /// keyboard (keyboard overlap is off while editing), and `responder` becomes first
+  /// responder once the surface is in the app window. A panel hosted over a visible keyboard finishes its motion there first, so
   /// the move is never covered or interrupted by the window change and focus transfer.
   /// `returningFocusTo` gets focus back when editing ends or the overlay closes, keeping
   /// the keyboard up for that editor; without it, the field resigns.
@@ -682,7 +681,6 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     switch layout.height {
     case .fixed(let height): desiredHeight = height
     case .viewportFraction(let fraction): desiredHeight = source.bounds.height * min(1, max(0, finite(fraction)))
-    case .available(let maximum): desiredHeight = maximum.isFinite ? max(0, maximum) : source.bounds.height
     case .content(let maximum):
       if measurementDirty {
         measuredWidth = width

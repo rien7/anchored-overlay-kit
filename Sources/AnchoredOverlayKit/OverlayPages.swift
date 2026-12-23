@@ -113,6 +113,17 @@ public enum OverlayPageTransitionStyle: Sendable {
     controller.beginEditing(responder, layout: layout, returningFocusTo: returnFocus, transition: transition)
   }
 
+  /// Docks the current page on the keyboard: centred, `width` (the page's own when nil),
+  /// its content height capped at `maxHeight` and at the room above the keyboard. The
+  /// position ignores the anchor, so the panel makes one motion while the anchor moves.
+  public func beginEditing(_ responder: UIResponder, width: OverlayLayout.Width? = nil, maxHeight: CGFloat,
+                           returningFocusTo returnFocus: UIResponder? = nil, transition: OverlayTransition = .spring) {
+    guard let page = history.last else { return }
+    let layout = OverlayLayout(width: width ?? page.layout.width, height: .content(max: maxHeight),
+                               position: .bottom(inset: 0))
+    beginEditing(responder, layout: layout, returningFocusTo: returnFocus, transition: transition)
+  }
+
   public func endEditing(transition: OverlayTransition = .spring) {
     guard controller.canUpdate(content: host), let page = history.last else { return }
     controller.endEditing(layout: page.layout, transition: transition)

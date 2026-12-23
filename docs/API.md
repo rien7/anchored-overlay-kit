@@ -59,7 +59,7 @@ func endEditing(layout: OverlayLayout, appearance: OverlayAppearance? = nil,
                 transition: OverlayTransition = .spring)
 ```
 
-For a field inside the content, such as a search field. `beginEditing` turns keyboard overlap off and moves the panel to `layout`, which rests above the keyboard. Pair it with `Height.available(max:)` to fill the space above the keyboard. `responder` becomes first responder once the surface is in the app window. A panel hosted over a visible keyboard finishes its motion there and only then moves windows and transfers focus, so the motion is never covered or interrupted. `returningFocusTo` (usually the editor that owned the keyboard) gets first responder back when editing ends or the overlay closes, so the keyboard stays up; without it the field resigns. `endEditing` restores the keyboard policy and moves to `layout`. A nil appearance leaves the current one.
+For a field inside the content, such as a search field. `beginEditing` turns keyboard overlap off and moves the panel to `layout`, which rests above the keyboard. `responder` becomes first responder once the surface is in the app window. A panel hosted over a visible keyboard finishes its motion there and only then moves windows and transfers focus, so the motion is never covered or interrupted. `returningFocusTo` (usually the editor that owned the keyboard) gets first responder back when editing ends or the overlay closes, so the keyboard stays up; without it the field resigns. `endEditing` restores the keyboard policy and moves to `layout`. A nil appearance leaves the current one.
 
 For ProMotion timing hints, enable the Boolean `CADisableMinimumFrameDurationOnPhone`
 in the app's Info.plist, as the example does. Actual refresh rates remain controlled
@@ -138,7 +138,6 @@ OverlayLayout.fullScreen(inset: CGFloat = 12, maxWidth: CGFloat = .greatestFinit
 | `Height.fixed(CGFloat)` | Required value | Outer height, including the library’s bottom clearance. |
 | `Height.content(max:)` | Required cap | Fit content at the resolved width, cap the total outer height. |
 | `Height.viewportFraction(CGFloat)` | Required fraction | Fraction of source-window height, clamped to available space. |
-| `Height.available(max:)` | No cap | All usable height between the top boundary and the safe-area or keyboard bottom, capped at `max`. Follows the keyboard. |
 | `Position.anchored` | Default | Follow the trigger. |
 | `Position.anchoredLeading(offset:)` | Required value | Centered vertically on the trigger; leading edge at the trigger's leading edge plus offset (negative moves outward). Only clamped to the window. |
 | `Position.bottom(inset:)` | 16 | Clearance above the resolved safe/keyboard bottom boundary. |
@@ -198,6 +197,8 @@ func push(_ page: OverlayPage, transition: OverlayTransition = .spring)
 func back(transition: OverlayTransition = .spring)
 func beginEditing(_ responder: UIResponder, layout: OverlayLayout,
                   returningFocusTo: UIResponder? = nil, transition: OverlayTransition = .spring)
+func beginEditing(_ responder: UIResponder, width: OverlayLayout.Width? = nil, maxHeight: CGFloat,
+                  returningFocusTo: UIResponder? = nil, transition: OverlayTransition = .spring)
 func endEditing(transition: OverlayTransition = .spring)
 ```
 
@@ -217,7 +218,7 @@ func endEditing(transition: OverlayTransition = .spring)
 | `pageID` | nil / read-only | Active page ID. |
 | `canGoBack` | Read-only | Whether history contains a previous page. |
 
-`beginEditing` keeps the current page and moves it to `layout` (see [Editing inside the panel](#editing-inside-the-panel)). `endEditing`, push and back end editing and return focus before the page's own layout applies. Use push/back for internal navigation, not another present. Presenting again begins a new retained-page lifetime. Pushing the current ID does nothing; back at the root does nothing. Inactive pages cannot receive touches or accessibility focus. Cached views are released on dismissal, while app models may survive. Page bodies default to no scaling; opt into `contentScaling: .fit` for visual mapping. Container geometry, clipping and content visibility share one animation clock. SwiftUI models update in place; replacing a factory does not recreate a cached ID.
+`beginEditing` keeps the current page and moves it to `layout`; the `maxHeight` form docks it on the keyboard, centred, sized to its content up to `maxHeight` and the room above the keyboard, independent of the anchor (see [Editing inside the panel](#editing-inside-the-panel)). `endEditing`, push and back end editing and return focus before the page's own layout applies. Use push/back for internal navigation, not another present. Presenting again begins a new retained-page lifetime. Pushing the current ID does nothing; back at the root does nothing. Inactive pages cannot receive touches or accessibility focus. Cached views are released on dismissal, while app models may survive. Page bodies default to no scaling; opt into `contentScaling: .fit` for visual mapping. Container geometry, clipping and content visibility share one animation clock. SwiftUI models update in place; replacing a factory does not recreate a cached ID.
 
 ### Page motion
 
