@@ -59,7 +59,7 @@ func endEditing(layout: OverlayLayout, appearance: OverlayAppearance? = nil,
                 transition: OverlayTransition = .spring)
 ```
 
-For a field inside the content, such as a search field. `beginEditing` turns keyboard overlap off and moves the panel to `layout`, which rests above the keyboard. `responder` becomes first responder once the surface is in the app window. A panel hosted over the keyboard stays there until its animated frame has risen clear of the keyboard, so it is never covered on the way. `returningFocusTo` (usually the editor that owned the keyboard) gets first responder back when editing ends or the overlay closes, so the keyboard stays up; without it the field resigns. `endEditing` restores the keyboard policy and moves to `layout`. A nil appearance leaves the current one.
+For a field inside the content, such as a search field. `beginEditing` turns keyboard overlap off and moves the panel to `layout`, which rests above the keyboard. Pair it with `Height.available(max:)` to fill the space above the keyboard. `responder` becomes first responder once the surface is in the app window. A panel hosted over a visible keyboard finishes its motion there and only then moves windows and transfers focus, so the motion is never covered or interrupted. `returningFocusTo` (usually the editor that owned the keyboard) gets first responder back when editing ends or the overlay closes, so the keyboard stays up; without it the field resigns. `endEditing` restores the keyboard policy and moves to `layout`. A nil appearance leaves the current one.
 
 For ProMotion timing hints, enable the Boolean `CADisableMinimumFrameDurationOnPhone`
 in the app's Info.plist, as the example does. Actual refresh rates remain controlled
@@ -138,6 +138,7 @@ OverlayLayout.fullScreen(inset: CGFloat = 12, maxWidth: CGFloat = .greatestFinit
 | `Height.fixed(CGFloat)` | Required value | Outer height, including the library’s bottom clearance. |
 | `Height.content(max:)` | Required cap | Fit content at the resolved width, cap the total outer height. |
 | `Height.viewportFraction(CGFloat)` | Required fraction | Fraction of source-window height, clamped to available space. |
+| `Height.available(max:)` | No cap | All usable height between the top boundary and the safe-area or keyboard bottom, capped at `max`. Follows the keyboard. |
 | `Position.anchored` | Default | Follow the trigger. |
 | `Position.anchoredLeading(offset:)` | Required value | Centered vertically on the trigger; leading edge at the trigger's leading edge plus offset (negative moves outward). Only clamped to the window. |
 | `Position.bottom(inset:)` | 16 | Clearance above the resolved safe/keyboard bottom boundary. |

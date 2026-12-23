@@ -66,8 +66,10 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   private weak var editorReturnFocus: UIResponder?
   private var editorFocusPending = false
   private var editorSavedOverlap: Bool?
-  /// Leaving the keyboard window waits until the moving panel clears the keyboard.
+  /// Leaving the keyboard window waits until the panel has settled above the keyboard:
+  /// moving glass between windows mid-motion costs frames and would cover the panel.
   private var rehostPending = false
+  private var rehostReady = false
   private let host = KeyboardOverlayHost.shared
 
   public override init() {
@@ -182,9 +184,10 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   public var isEditing: Bool { editorSavedOverlap != nil }
 
   /// Edit inside the panel, e.g. a search field. The panel moves to `layout` above the
-  /// keyboard (keyboard overlap is off while editing), and `responder` becomes first
-  /// responder once the surface is in the app window: a panel hosted over the keyboard
-  /// stays there until it has risen clear of it, so it is never covered on the way.
+  /// keyboard (keyboard overlap is off while editing; `.available(max:)` heights fill the
+  /// space above it), and `responder` becomes first responder once the surface is in the
+  /// app window. A panel hosted over a visible keyboard finishes its motion there first, so
+  /// the move is never covered or interrupted by the window change and focus transfer.
   /// `returningFocusTo` gets focus back when editing ends or the overlay closes, keeping
   /// the keyboard up for that editor; without it, the field resigns.
   public func beginEditing(_ responder: UIResponder, layout: OverlayLayout, appearance: OverlayAppearance? = nil,
@@ -410,6 +413,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     closingDestination = nil
     followsClosingDestination = false
     rehostPending = false
+    rehostReady = false
     // Client lifecycle callbacks may present a replacement. Finish clearing the
     // old presentation first so it cannot remove or mutate the new surface.
     removedController?.presentedViewController?.dismiss(animated: false)
@@ -439,12 +443,13 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
 
   fileprivate func tick(_ link: CADisplayLink) {
     if !closing {
+      // Focus first: a keyboard it raises is then part of this frame's geometry.
+      focusEditorIfReady()
       let snapshot = captureGeometry()
-      if refreshNeeded || rehostPending || snapshot != geometrySnapshot {
+      if refreshNeeded || snapshot != geometrySnapshot {
         geometrySnapshot = snapshot
         refresh()
       }
-      focusEditorIfReady()
     }
     // UIKit may reinsert keyboard content into the same host after system UI.
     // Geometry and window identity can remain unchanged, so ordering must be
@@ -463,6 +468,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     if closing { updateClosingDestination() }
     let contentMoving = (surface?.content as? OverlayContentTransition)?.overlayTransitionActive == true
     if !contentMoving && zip(motion, target).allSatisfy({ $0.value == $1 && $0.velocity == 0 }) {
+      releaseKeyboardHostIfSettled()
       surface?.panel.renderBoundaryHighlights()
       lastTick = link.timestamp
       if link.preferredFrameRateRange.preferred != 0 { link.preferredFrameRateRange = .default }
@@ -477,7 +483,16 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     if UIAccessibility.isReduceMotionEnabled && !closing { settleGeometry(includingContent: false) }
     for index in motion.indices { motion[index].advance(to: target[index], elapsed: elapsed, parameters: spring) }
     applyMotion(elapsed: elapsed)
+    releaseKeyboardHostIfSettled()
     if closing && zip(motion, target).allSatisfy({ $0.value == $1 }) { finishDismiss() }
+  }
+
+  /// A pending move to the app window happens once geometry is within a point of rest.
+  private func releaseKeyboardHostIfSettled() {
+    guard rehostPending, !rehostReady, !closing, motion.count == Self.components, target.count == Self.components,
+          (0...3).allSatisfy({ abs(motion[$0].value - target[$0]) < 1 && abs(motion[$0].velocity) < 30 }) else { return }
+    rehostReady = true
+    refreshNeeded = true
   }
 
   private func applyMotion(elapsed: CGFloat = 0) {
@@ -599,18 +614,16 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     // Geometry follows the requested placement; hosting may lag it (see below).
     let avoidsKeyboard = placement == .aboveKeyboard
     rehostPending = false
-    if destination === source, let current = view.superview as? UIWindow, current !== source, !current.isHidden,
-       let keyboard, motion.count == Self.components,
-       // Only while there is room above the keyboard for the panel to settle into.
-       keyboard.minY - 8 > source.bounds.minY + source.safeAreaInsets.top + 8,
-       motion[1].value + max(0, motion[3].value) > keyboard.minY + 0.5 {
-      // Leaving the keyboard host now would put the still-overlapping panel under the
-      // keyboard. Stay over it until the panel has moved clear; tick re-checks each frame.
+    if destination === source, !rehostReady, keyboard != nil, motion.count == Self.components,
+       let current = view.superview as? UIWindow, current !== source, !current.isHidden {
+      // Leaving the keyboard host now would cover the still-overlapping panel and hitch
+      // its motion. Stay over the keyboard until tick sees the panel settle.
       destination = current
       placement = .overKeyboard
       reason = nil
       rehostPending = true
     }
+    rehostReady = false
     if let placement {
       let state = OverlayPlacementState(placement: placement, fallbackReason: reason)
       if placementState != state {
@@ -669,6 +682,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     switch layout.height {
     case .fixed(let height): desiredHeight = height
     case .viewportFraction(let fraction): desiredHeight = source.bounds.height * min(1, max(0, finite(fraction)))
+    case .available(let maximum): desiredHeight = maximum.isFinite ? max(0, maximum) : source.bounds.height
     case .content(let maximum):
       if measurementDirty {
         measuredWidth = width

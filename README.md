@@ -244,7 +244,7 @@ Destination handoff restores the target’s original alpha before completion. Mi
 
 Create the controller before editing begins. It preserves editor focus and tries to present over a compatible keyboard host; inspect `placementState` to observe actual placement. Set `allowsKeyboardOverlap: false` to keep the overlay in the app window.
 
-To edit inside the panel (a page's search field, for example), call `pages.beginEditing(field, layout: aboveKeyboard, returningFocusTo: composer)`. The panel rises clear of the keyboard before it leaves the keyboard host, the field takes focus, and the composer gets it back on `endEditing`, navigation or close.
+To edit inside the panel (a page's search field, for example), call `pages.beginEditing(field, layout: aboveKeyboard, returningFocusTo: composer)`. With `height: .available(max:)` it fills the space above the keyboard. The panel settles above the keyboard before it leaves the keyboard host, the field takes focus, and the composer gets it back on `endEditing`, navigation or close.
 
 Keyboard hosting recognizes UIKit’s undocumented `UIRemoteKeyboardWindow` class name, isolated in [KeyboardOverlayHost.swift](Sources/AnchoredOverlayKit/KeyboardOverlayHost.swift). It calls no private selectors and does not change the key window. If a host cannot be identified reliably, the library falls back to the app window and avoids the keyboard. Validate your supported device, keyboard and scene combinations; see [integration constraints](INTEGRATION.md#ownership-and-constraints).
 

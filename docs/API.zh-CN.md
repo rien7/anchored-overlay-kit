@@ -59,7 +59,7 @@ func endEditing(layout: OverlayLayout, appearance: OverlayAppearance? = nil,
                 transition: OverlayTransition = .spring)
 ```
 
-用于内容中的输入框，例如搜索框。`beginEditing` 关闭键盘覆盖，把面板移到 `layout`，停在键盘上方。弹层进入应用窗口后，`responder` 成为第一响应者。覆盖在键盘上的面板会留在键盘宿主中，直到动画中的位置完全离开键盘，过程中不会被键盘遮挡。`returningFocusTo`（通常是原本持有键盘的编辑器）在编辑结束或弹层关闭时重新获得焦点，键盘保持不动；未提供时输入框直接放弃焦点。`endEditing` 恢复键盘策略并移到 `layout`。appearance 为 nil 时保持当前外观。
+用于内容中的输入框，例如搜索框。`beginEditing` 关闭键盘覆盖，把面板移到 `layout`，停在键盘上方。搭配 `Height.available(max:)` 可填满键盘上方的空间。弹层进入应用窗口后，`responder` 成为第一响应者。覆盖在可见键盘上的面板会先在键盘宿主中完成运动，之后才切换窗口并转移焦点，运动过程不会被遮挡或打断。`returningFocusTo`（通常是原本持有键盘的编辑器）在编辑结束或弹层关闭时重新获得焦点，键盘保持不动；未提供时输入框直接放弃焦点。`endEditing` 恢复键盘策略并移到 `layout`。appearance 为 nil 时保持当前外观。
 
 如需启用 ProMotion 时序提示，在应用 Info.plist 中将布尔键
 `CADisableMinimumFrameDurationOnPhone` 设为 true，示例工程已启用。实际刷新率仍由系统控制，
@@ -138,6 +138,7 @@ OverlayLayout.fullScreen(inset: CGFloat = 12, maxWidth: CGFloat = .greatestFinit
 | `Height.fixed(CGFloat)` | Required value | 外层高度，包含库预留的底部安全距离。 |
 | `Height.content(max:)` | Required cap | 先确定宽度再测量内容，限制总外层高度。 |
 | `Height.viewportFraction(CGFloat)` | Required fraction | 源窗口高度的比例，受可用空间约束。 |
+| `Height.available(max:)` | 不限 | 填满顶部边界到安全区或键盘之间的可用高度，最多 `max`，跟随键盘变化。 |
 | `Position.anchored` | Default | 跟随触发按钮。 |
 | `Position.anchoredLeading(offset:)` | Required value | 跟随触发点并竖直居中；左缘相对触发点左缘偏移 offset（负值向外）。只夹在窗口内。 |
 | `Position.bottom(inset:)` | 16 | 从已解析的安全区或键盘底边界向上留白。 |
