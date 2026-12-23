@@ -70,8 +70,14 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   /// moving glass between windows mid-motion costs frames and would cover the panel.
   private var rehostPending = false
   private var rehostReady = false
-  /// A frozen image of the panel over the window change into the app window; see `coverWindowChange`.
-  private weak var rehostCover: UIView?
+  /// Diagnostics only (`debugTrace`): per-frame counters drawn in the app and keyboard windows.
+  private var trace: OverlayDebugTrace?
+  /// Draws two frame counters (app window, keyboard window) with the panel's host, placement and
+  /// last event, and logs events (subsystem "anchored-overlay-kit"). For diagnosing presentation
+  /// glitches from a screen recording; leave off in production.
+  public static var debugTrace = false
+  /// Adds a caller event to the trace (no-op when `debugTrace` is off).
+  public func traceEvent(_ text: String) { trace?.event(text) }
   private let host = KeyboardOverlayHost.shared
 
   public override init() {
@@ -89,6 +95,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     surface?.removeFromSuperview()
     contentController = nil
     shield?.removeFromSuperview()
+    trace?.tearDown()
     (surface?.content as? OverlayPresentationLifecycle)?.overlayDidDismiss()
     NotificationCenter.default.removeObserver(self)
     for completion in closeCompletions { completion(.cancelled) }
@@ -135,6 +142,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     controller.definesPresentationContext = true
     controller.view = view
     contentController = controller
+    if Self.debugTrace { trace = trace ?? OverlayDebugTrace(); trace?.event("present") }
     refresh()
     guard surface === view else { return .unavailable }
     let origin = anchor.convert(anchor.bounds, to: window)
@@ -198,6 +206,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     editor = responder
     editorReturnFocus = returnFocus
     editorFocusPending = true
+    trace?.event("beginEditing")
     if let appearance {
       update(layout: layout, appearance: appearance, allowsKeyboardOverlap: false, transition: transition)
     } else {
@@ -210,6 +219,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   public func endEditing(layout: OverlayLayout, appearance: OverlayAppearance? = nil,
                          transition: OverlayTransition = .spring) {
     guard surface != nil, !closing, isEditing else { return }
+    trace?.event("endEditing")
     stopEditing()
     if let appearance { update(layout: layout, appearance: appearance, transition: transition) }
     else { updateLayout(layout, transition: transition) }
@@ -224,16 +234,25 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     if let overlap = editorSavedOverlap { surface?.allowsKeyboardOverlap = overlap }
     editorSavedOverlap = nil
     // Transfer first responder directly so a shared keyboard stays up between editors.
-    guard let responder, responder.isFirstResponder else { return }
-    if let returnFocus, returnFocus.becomeFirstResponder() { return }
+    guard let responder, responder.isFirstResponder else { trace?.event("stopEditing (no focus)"); return }
+    let start = CACurrentMediaTime()
+    if let returnFocus, returnFocus.becomeFirstResponder() {
+      trace?.event("focus returned \(Int((CACurrentMediaTime() - start) * 1000))ms")
+      return
+    }
     responder.resignFirstResponder()
+    trace?.event("editor resigned \(Int((CACurrentMediaTime() - start) * 1000))ms")
   }
 
   private func focusEditorIfReady() {
     guard editorFocusPending, !closing, !rehostPending, let view = surface, let source,
           view.superview === source, let editor else { return }
     editorFocusPending = false
-    if !editor.isFirstResponder { _ = editor.becomeFirstResponder() }
+    let start = CACurrentMediaTime()
+    if !editor.isFirstResponder {
+      let focused = editor.becomeFirstResponder()
+      trace?.event("focus editor \(focused ? "ok" : "failed") \(Int((CACurrentMediaTime() - start) * 1000))ms")
+    }
   }
 
   public func invalidateContentSize(transition: OverlayTransition = .spring) {
@@ -398,7 +417,8 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     let dismissed = onDismiss
     displayLink?.invalidate()
     displayLink = nil
-    rehostCover?.removeFromSuperview()
+    trace?.event("dismissed")
+    trace?.tearDown(); trace = nil
     cornerReference.removeFromSuperview()
     surface?.removeFromSuperview()
     contentController = nil
@@ -444,6 +464,14 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   }
 
   fileprivate func tick(_ link: CADisplayLink) {
+    if let trace, lastTick != 0, link.timestamp - lastTick > 0.025 {
+      trace.event("stall \(Int((link.timestamp - lastTick) * 1000))ms")
+    }
+    if let trace, let source {
+      let hostName = Self.windowName(surface?.superview, source)
+      let state = "\(hostName) \(placement?.rawValue ?? "-")\(rehostPending ? " pend" : "")\(isEditing ? " edit" : "")"
+      trace.tick(source: source, keyboardWindow: host.visibleKeyboardWindow(for: source), state: state)
+    }
     if !closing {
       // Focus first: a keyboard it raises is then part of this frame's geometry.
       focusEditorIfReady()
@@ -497,6 +525,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
           (0...3).allSatisfy({ abs(motion[$0].value - target[$0]) < 1 && abs(motion[$0].velocity) < 30 }) else { return }
     rehostReady = true
     refreshNeeded = true
+    trace?.event("settled, release keyboard host")
   }
 
   private func applyMotion(elapsed: CGFloat = 0) {
@@ -627,8 +656,6 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
       reason = nil
       rehostPending = true
     }
-    // A settled panel leaving the keyboard host: the move itself is covered (coverWindowChange).
-    let releasingSettled = rehostReady && !rehostPending
     rehostReady = false
     if let placement {
       let state = OverlayPlacementState(placement: placement, fallbackReason: reason)
@@ -654,9 +681,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
       shield = nil
     }
     if view.superview !== destination {
-      if releasingSettled, let previous = view.superview as? UIWindow, previous !== source, destination === source {
-        coverWindowChange(of: view.panel, in: previous)
-      }
+      trace?.event("host \(Self.windowName(view.superview, source)) → \(Self.windowName(destination, source))")
       destination.addSubview(view)
     }
     // Remote hosts can belong to a different scene. Convert via display-space,
@@ -789,31 +814,10 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     }
   }
 
-  /// Moving glass to another window rebuilds its backdrop, and the first frames can render
-  /// without it. The panel has settled when this happens, so a frozen image of its screen region
-  /// (composited, effects included) stays over it in the old window until the backdrop is back.
-  private func coverWindowChange(of panel: UIView, in window: UIWindow) {
-    rehostCover?.removeFromSuperview()
-    let screen = window.screen
-    guard !panel.bounds.isEmpty else { return }
-    let image = screen.snapshotView(afterScreenUpdates: false)
-    // Include the glass rim and shadow just outside the panel; it is static around it too.
-    let rect = panel.convert(panel.bounds, to: window).insetBy(dx: -8, dy: -8)
-    let onScreen = window.convert(rect, to: screen.coordinateSpace)
-    guard rect.width.isFinite, rect.height.isFinite, onScreen.minX.isFinite, onScreen.minY.isFinite else { return }
-    let cover = UIView(frame: rect)
-    cover.clipsToBounds = true
-    cover.isUserInteractionEnabled = false
-    cover.accessibilityElementsHidden = true
-    image.frame = CGRect(origin: CGPoint(x: -onScreen.minX, y: -onScreen.minY), size: screen.bounds.size)
-    cover.addSubview(image)
-    window.addSubview(cover)
-    rehostCover = cover
-    UIView.animate(withDuration: 0.12, delay: 0.08, options: [.curveEaseOut, .allowUserInteraction]) {
-      cover.alpha = 0
-    } completion: { _ in
-      cover.removeFromSuperview()
-    }
+  private static func windowName(_ view: UIView?, _ source: UIWindow?) -> String {
+    guard let view else { return "none" }
+    if view === source { return "APP" }
+    return String(describing: type(of: view)).contains("Keyboard") ? "KB" : String(describing: type(of: view))
   }
 
   private func finite(_ value: CGFloat) -> CGFloat { value.isFinite ? value : 0 }

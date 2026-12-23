@@ -132,6 +132,11 @@ public struct OverlayPlacementState: Equatable, Sendable {
     guard let candidate = candidates.first else { return (nil, .keyboardHostUnavailable) }
     return (candidate, nil)
   }
+  /// Diagnostics: the visible keyboard host on the source's display, if exactly one.
+  func visibleKeyboardWindow(for source: UIWindow) -> UIWindow? {
+    let visible = windows.allObjects.filter { !$0.isHidden && sameDisplay($0.screen, source.screen) }
+    return visible.count == 1 ? visible.first : nil
+  }
   private func sameDisplay(_ hostScreen: UIScreen, _ sourceScreen: UIScreen) -> Bool {
     if hostScreen.isEqual(sourceScreen) { return true }
     // Remote keyboard scenes can vend a different UIScreen wrapper for the
