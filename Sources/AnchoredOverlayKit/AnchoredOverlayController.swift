@@ -70,6 +70,8 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   /// moving glass between windows mid-motion costs frames and would cover the panel.
   private var rehostPending = false
   private var rehostReady = false
+  /// A frozen image of the panel over the window change into the app window; see `coverWindowChange`.
+  private weak var rehostCover: UIView?
   private let host = KeyboardOverlayHost.shared
 
   public override init() {
@@ -396,6 +398,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     let dismissed = onDismiss
     displayLink?.invalidate()
     displayLink = nil
+    rehostCover?.removeFromSuperview()
     cornerReference.removeFromSuperview()
     surface?.removeFromSuperview()
     contentController = nil
@@ -624,6 +627,8 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
       reason = nil
       rehostPending = true
     }
+    // A settled panel leaving the keyboard host: the move itself is covered (coverWindowChange).
+    let releasingSettled = rehostReady && !rehostPending
     rehostReady = false
     if let placement {
       let state = OverlayPlacementState(placement: placement, fallbackReason: reason)
@@ -648,7 +653,12 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
       shield?.removeFromSuperview()
       shield = nil
     }
-    if view.superview !== destination { destination.addSubview(view) }
+    if view.superview !== destination {
+      if releasingSettled, let previous = view.superview as? UIWindow, previous !== source, destination === source {
+        coverWindowChange(of: view.panel, in: previous)
+      }
+      destination.addSubview(view)
+    }
     // Remote hosts can belong to a different scene. Convert via display-space,
     // never UIView.convert between unrelated windows (which can return infinity).
     let screenRect = source.convert(source.bounds, to: source.screen.coordinateSpace)
@@ -776,6 +786,32 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
         guard let self, self.generation == current, self.layoutRevision == revision, !self.closing, self.resolvedFrame == rect else { return }
         self.onLayout?(rect)
       }
+    }
+  }
+
+  /// Moving glass to another window rebuilds its backdrop, and the first frames can render
+  /// without it. The panel has settled when this happens, so a frozen image of its screen region
+  /// (composited, effects included) stays over it in the old window until the backdrop is back.
+  private func coverWindowChange(of panel: UIView, in window: UIWindow) {
+    rehostCover?.removeFromSuperview()
+    let screen = window.screen
+    guard !panel.bounds.isEmpty, let image = screen.snapshotView(afterScreenUpdates: false) else { return }
+    // Include the glass rim and shadow just outside the panel; it is static around it too.
+    let rect = panel.convert(panel.bounds, to: window).insetBy(dx: -8, dy: -8)
+    let onScreen = window.convert(rect, to: screen.coordinateSpace)
+    guard rect.width.isFinite, rect.height.isFinite, onScreen.minX.isFinite, onScreen.minY.isFinite else { return }
+    let cover = UIView(frame: rect)
+    cover.clipsToBounds = true
+    cover.isUserInteractionEnabled = false
+    cover.accessibilityElementsHidden = true
+    image.frame = CGRect(origin: CGPoint(x: -onScreen.minX, y: -onScreen.minY), size: screen.bounds.size)
+    cover.addSubview(image)
+    window.addSubview(cover)
+    rehostCover = cover
+    UIView.animate(withDuration: 0.12, delay: 0.08, options: [.curveEaseOut, .allowUserInteraction]) {
+      cover.alpha = 0
+    } completion: { _ in
+      cover.removeFromSuperview()
     }
   }
 
