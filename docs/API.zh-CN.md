@@ -47,7 +47,7 @@ func update(layout: OverlayLayout, appearance: OverlayAppearance,
 func invalidateContentSize(transition: OverlayTransition = .spring)
 ```
 
-layout / appearance 参数必须提供。更新不会重新挂载内容。`update` 同时更新几何和外观；其键盘策略为 `nil` 时保持原值。`.spring` 被打断时保留当前运动状态，`.immediate` 立即更新几何。UIKit 自然尺寸变化后调用 `invalidateContentSize`。“减弱动态效果”会立即更新几何，并保留淡入淡出。
+layout / appearance 参数必须提供。更新不会重新挂载内容。`update` 同时更新几何和外观；其键盘策略为 `nil` 时保持原值。`.spring` 被打断时保留当前运动状态，`.immediate` 立即更新几何。UIKit 自然尺寸变化后调用 `invalidateContentSize`。键盘移动期间，面板的位置和尺寸跟随键盘的进度而不是弹簧，因此停靠在键盘上、或锚定在随键盘移动的视图上的面板会与键盘同时到位。主线程卡顿后运动只前进一帧，卡顿表现为短暂停顿而不是跳动。“减弱动态效果”会立即更新几何，并保留淡入淡出。
 
 ### 在面板内编辑
 
@@ -59,7 +59,7 @@ func endEditing(layout: OverlayLayout, appearance: OverlayAppearance? = nil,
                 transition: OverlayTransition = .spring)
 ```
 
-用于内容中的输入框，例如搜索框。`beginEditing` 关闭键盘覆盖，把面板移到 `layout`，停在键盘上方。弹层进入应用窗口后，`responder` 成为第一响应者。覆盖在可见键盘上的面板会先在键盘宿主中完成运动，之后才切换窗口并转移焦点，运动过程不会被遮挡或打断。`returningFocusTo`（通常是原本持有键盘的编辑器）在编辑结束或弹层关闭时重新获得焦点，键盘保持不动；未提供时输入框直接放弃焦点。`endEditing` 恢复键盘策略并移到 `layout`。appearance 为 nil 时保持当前外观。
+用于内容中的输入框，例如搜索框。`beginEditing` 关闭键盘覆盖，把面板移到 `layout`，停在键盘上方。弹层进入应用窗口后，`responder` 成为第一响应者。覆盖在可见键盘上的面板会等到离开键盘区域、运动只剩最后几个点时，才切换窗口并转移焦点，切换过程不会被遮挡，也看不出来。`returningFocusTo`（通常是原本持有键盘的编辑器）在编辑结束或弹层关闭时重新获得焦点，键盘保持不动；未提供时输入框直接放弃焦点。`endEditing` 恢复键盘策略并移到 `layout`。appearance 为 nil 时保持当前外观。
 
 如需启用 ProMotion 时序提示，在应用 Info.plist 中将布尔键
 `CADisableMinimumFrameDurationOnPhone` 设为 true，示例工程已启用。实际刷新率仍由系统控制，

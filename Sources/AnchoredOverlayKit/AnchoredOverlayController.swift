@@ -66,7 +66,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   private weak var editorReturnFocus: UIResponder?
   private var editorFocusPending = false
   private var editorSavedOverlap: Bool?
-  /// Leaving the keyboard window waits until the panel has settled above the keyboard:
+  /// Leaving the keyboard window waits until the panel is clear of the keyboard and nearly at rest:
   /// moving glass between windows mid-motion costs frames and would cover the panel.
   private var rehostPending = false
   private var rehostReady = false
@@ -79,6 +79,10 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   /// Adds a caller event to the trace (no-op when `debugTrace` is off).
   public func traceEvent(_ text: String) { trace?.event(text) }
   private let host = KeyboardOverlayHost.shared
+  /// While the keyboard moves, geometry follows its progress (see `rideKeyboard`).
+  private let keyboardProbe = OverlayKeyboardProbe()
+  private struct KeyboardRide { var from: [CGFloat]; var to: [CGFloat]; var start: CGFloat; var end: CGFloat }
+  private var ride: KeyboardRide?
 
   public override init() {
     super.init()
@@ -95,6 +99,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     surface?.removeFromSuperview()
     contentController = nil
     shield?.removeFromSuperview()
+    keyboardProbe.remove()
     trace?.tearDown()
     (surface?.content as? OverlayPresentationLifecycle)?.overlayDidDismiss()
     NotificationCenter.default.removeObserver(self)
@@ -143,6 +148,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     controller.view = view
     contentController = controller
     if Self.debugTrace { trace = trace ?? OverlayDebugTrace(); trace?.event("present") }
+    keyboardProbe.install(in: window)
     refresh()
     guard surface === view else { return .unavailable }
     let origin = anchor.convert(anchor.bounds, to: window)
@@ -436,6 +442,8 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     followsClosingDestination = false
     rehostPending = false
     rehostReady = false
+    ride = nil
+    keyboardProbe.remove()
     // Client lifecycle callbacks may present a replacement. Finish clearing the
     // old presentation first so it cannot remove or mutate the new surface.
     removedController?.presentedViewController?.dismiss(animated: false)
@@ -498,34 +506,90 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     if closing { updateClosingDestination() }
     let contentMoving = (surface?.content as? OverlayContentTransition)?.overlayTransitionActive == true
     if !contentMoving && zip(motion, target).allSatisfy({ $0.value == $1 && $0.velocity == 0 }) {
+      ride = nil
       releaseKeyboardHostIfSettled()
       surface?.panel.renderBoundaryHighlights()
       lastTick = link.timestamp
-      if link.preferredFrameRateRange.preferred != 0 { link.preferredFrameRateRange = .default }
+      let idle = idleFrameRateRange
+      if link.preferredFrameRateRange.preferred != idle.preferred || link.preferredFrameRateRange.maximum != idle.maximum {
+        link.preferredFrameRateRange = idle
+      }
       if closing { finishDismiss() }
       return
     }
     if link.preferredFrameRateRange.preferred != motionFrameRateRange.preferred { beginMotionClock() }
     // A newly requested rate may not apply until the following callback. Start
     // the clock at this frame rather than integrating the previous idle interval.
-    // At most two frames per step: a main-thread stall (a focus or keyboard change) then
-    // pauses the panel briefly instead of moving most of the way in one visible jump.
-    let elapsed = lastTick == 0 ? 0 : min(1.0 / 30, link.timestamp - lastTick)
+    let gap = lastTick == 0 ? 0 : link.timestamp - lastTick
+    // After a main-thread stall (a focus or keyboard change) the motion resumes by one frame,
+    // so the stall reads as a pause rather than a jump. Sustained low frame rates stay real time.
+    let frame = min(1.0 / 60, max(1.0 / 240, link.targetTimestamp - link.timestamp))
+    let elapsed = gap > 0.05 ? frame : gap
     lastTick = link.timestamp
     if UIAccessibility.isReduceMotionEnabled && !closing { settleGeometry(includingContent: false) }
-    for index in motion.indices { motion[index].advance(to: target[index], elapsed: elapsed, parameters: spring) }
+    let riding = rideKeyboard(elapsed: elapsed)
+    for index in motion.indices where !(riding && index <= 3) {
+      motion[index].advance(to: target[index], elapsed: elapsed, parameters: spring)
+    }
     applyMotion(elapsed: elapsed)
     releaseKeyboardHostIfSettled()
     if closing && zip(motion, target).allSatisfy({ $0.value == $1 }) { finishDismiss() }
   }
 
-  /// A pending move to the app window happens once geometry is within a point of rest.
+  /// A pending move to the app window happens once the panel is clear of the keyboard and in
+  /// the last few points of its motion: the window change (and the focus after it) is then
+  /// invisible, without waiting out the spring's long, nearly still tail.
   private func releaseKeyboardHostIfSettled() {
     guard rehostPending, !rehostReady, !closing, motion.count == Self.components, target.count == Self.components,
-          (0...3).allSatisfy({ abs(motion[$0].value - target[$0]) < 1 && abs(motion[$0].velocity) < 30 }) else { return }
+          let source,
+          (0...3).allSatisfy({ abs(motion[$0].value - target[$0]) < 6 && abs(motion[$0].velocity) < 150 }) else { return }
+    if let keyboard = host.keyboardFrame(in: source), motion[1].value + motion[3].value > keyboard.minY + 0.5 { return }
     rehostReady = true
     refreshNeeded = true
     trace?.event("settled, release keyboard host")
+  }
+
+  /// Idle callbacks only watch geometry. Over the keyboard they also keep the surface above
+  /// content UIKit reinserts, and pending focus or rehosting needs the next frame promptly.
+  private var idleFrameRateRange: CAFrameRateRange {
+    if placement == .overKeyboard || editorFocusPending || rehostPending { return .default }
+    return CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+  }
+
+  /// While the keyboard is moving, x/y/width/height follow its progress instead of the spring:
+  /// a panel docked on the keyboard, or anchored to something that moves with it, travels with
+  /// it as one piece and arrives with it. Other components keep the spring. Returns whether
+  /// geometry was driven this frame.
+  private func rideKeyboard(elapsed: CGFloat) -> Bool {
+    guard !closing, !UIAccessibility.isReduceMotionEnabled, motion.count == Self.components,
+          target.count == Self.components, motion[5].value >= 0.99, let flight = keyboardProbe.flight else {
+      if let ride, motion.count == Self.components, target.count == Self.components,
+         Array(target[0...3]) == ride.to {
+        // The keyboard landed: so does the panel.
+        for index in 0...3 { motion[index] = OverlaySpring(value: ride.to[index]) }
+      }
+      ride = nil
+      return false
+    }
+    let goal = Array(target[0...3])
+    if ride == nil || ride?.to != goal || ride?.end != flight.end {
+      let from = (0...3).map { motion[$0].value }
+      // Too short a keyboard move to carry the panel (or nothing to move): use the spring.
+      guard abs(flight.end - flight.now) > 8, zip(from, goal).contains(where: { abs($0 - $1) > 0.5 }) else {
+        ride = nil
+        return false
+      }
+      ride = KeyboardRide(from: from, to: goal, start: flight.now, end: flight.end)
+      trace?.event("ride keyboard \(Int(flight.end - flight.now))pt")
+    }
+    guard let ride else { return false }
+    let progress = min(1, max(0, (flight.now - ride.start) / (ride.end - ride.start)))
+    for index in 0...3 {
+      let value = ride.from[index] + (ride.to[index] - ride.from[index]) * progress
+      motion[index].velocity = elapsed > 0 ? (value - motion[index].value) / elapsed : 0
+      motion[index].value = value
+    }
+    return true
   }
 
   private func applyMotion(elapsed: CGFloat = 0) {

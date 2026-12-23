@@ -244,7 +244,7 @@ back.accessibilityLabel = "Back"
 
 在编辑开始前创建 controller。库保留编辑焦点，并尝试覆盖可用的键盘宿主；通过 `placementState` 查看实际展示位置。设置 `allowsKeyboardOverlap: false`，可让弹层留在应用窗口中。
 
-如需在面板内输入（例如页面的搜索框），调用 `pages.beginEditing(field, maxHeight: 480, returningFocusTo: composer)`。页面停靠在键盘上方，高度跟随内容，最多 `maxHeight`。面板先在键盘上方停稳，再离开键盘宿主，然后输入框获得焦点；`endEditing`、页面切换或关闭时，焦点回到 composer。
+如需在面板内输入（例如页面的搜索框），调用 `pages.beginEditing(field, maxHeight: 480, returningFocusTo: composer)`。页面停靠在键盘上方，高度跟随内容，最多 `maxHeight`。面板先移到键盘上方、基本停稳，再离开键盘宿主，然后输入框获得焦点；`endEditing`、页面切换或关闭时，焦点回到 composer。
 
 键盘覆盖依赖 UIKit 未文档化的 `UIRemoteKeyboardWindow` 类名，相关逻辑集中在 [KeyboardOverlayHost.swift](Sources/AnchoredOverlayKit/KeyboardOverlayHost.swift)。没有调用私有 selector，也不改变 key window。无法可靠识别宿主时，库回退到应用窗口并避让键盘。请验证应用支持的设备、键盘及 scene 组合，参考 [接入约束](INTEGRATION.md#ownership-and-constraints)。
 

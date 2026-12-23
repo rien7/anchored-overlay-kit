@@ -47,7 +47,7 @@ func update(layout: OverlayLayout, appearance: OverlayAppearance,
 func invalidateContentSize(transition: OverlayTransition = .spring)
 ```
 
-All layout/appearance arguments are required. Updates retain mounted content. `update` changes geometry and appearance together; its optional keyboard policy leaves the previous value unchanged when `nil`. `.spring` preserves current motion when interrupted; `.immediate` snaps geometry. Call `invalidateContentSize` after UIKit fitting changes. Reduce Motion snaps geometry and retains a fade.
+All layout/appearance arguments are required. Updates retain mounted content. `update` changes geometry and appearance together; its optional keyboard policy leaves the previous value unchanged when `nil`. `.spring` preserves current motion when interrupted; `.immediate` snaps geometry. Call `invalidateContentSize` after UIKit fitting changes. While the keyboard is moving, the panel's frame follows the keyboard's progress instead of the spring, so a panel docked on it, or anchored to something that moves with it, arrives with it. After a main-thread stall the motion resumes by one frame, so a stall reads as a pause rather than a jump. Reduce Motion snaps geometry and retains a fade.
 
 ### Editing inside the panel
 
@@ -59,7 +59,7 @@ func endEditing(layout: OverlayLayout, appearance: OverlayAppearance? = nil,
                 transition: OverlayTransition = .spring)
 ```
 
-For a field inside the content, such as a search field. `beginEditing` turns keyboard overlap off and moves the panel to `layout`, which rests above the keyboard. `responder` becomes first responder once the surface is in the app window. A panel hosted over a visible keyboard finishes its motion there and only then moves windows and transfers focus, so the motion is never covered or interrupted. `returningFocusTo` (usually the editor that owned the keyboard) gets first responder back when editing ends or the overlay closes, so the keyboard stays up; without it the field resigns. `endEditing` restores the keyboard policy and moves to `layout`. A nil appearance leaves the current one.
+For a field inside the content, such as a search field. `beginEditing` turns keyboard overlap off and moves the panel to `layout`, which rests above the keyboard. `responder` becomes first responder once the surface is in the app window. A panel hosted over a visible keyboard moves windows and transfers focus only once it is clear of the keyboard and in the last few points of its motion, so the change is never covered or seen. `returningFocusTo` (usually the editor that owned the keyboard) gets first responder back when editing ends or the overlay closes, so the keyboard stays up; without it the field resigns. `endEditing` restores the keyboard policy and moves to `layout`. A nil appearance leaves the current one.
 
 For ProMotion timing hints, enable the Boolean `CADisableMinimumFrameDurationOnPhone`
 in the app's Info.plist, as the example does. Actual refresh rates remain controlled
