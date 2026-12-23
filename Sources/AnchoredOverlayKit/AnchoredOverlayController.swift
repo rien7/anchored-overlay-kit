@@ -477,7 +477,9 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     if link.preferredFrameRateRange.preferred != motionFrameRateRange.preferred { beginMotionClock() }
     // A newly requested rate may not apply until the following callback. Start
     // the clock at this frame rather than integrating the previous idle interval.
-    let elapsed = lastTick == 0 ? 0 : min(0.1, link.timestamp - lastTick)
+    // At most two frames per step: a main-thread stall (a focus or keyboard change) then
+    // pauses the panel briefly instead of moving most of the way in one visible jump.
+    let elapsed = lastTick == 0 ? 0 : min(1.0 / 30, link.timestamp - lastTick)
     lastTick = link.timestamp
     if UIAccessibility.isReduceMotionEnabled && !closing { settleGeometry(includingContent: false) }
     for index in motion.indices { motion[index].advance(to: target[index], elapsed: elapsed, parameters: spring) }
