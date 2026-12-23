@@ -72,14 +72,27 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   private var rehostReady = false
   /// Diagnostics only (`debugTrace`): per-frame counters drawn in the app and keyboard windows.
   private var trace: OverlayDebugTrace?
-  /// Draws two frame counters (app window, keyboard window) with the panel's host, placement and
-  /// last event, and logs events (subsystem "anchored-overlay-kit"). For diagnosing presentation
-  /// glitches from a screen recording; leave off in production.
+  /// Diagnostics, default off. Draws two frame counters (app window, keyboard window) with the
+  /// panel's host, placement and recent events (focus timing, main-thread stalls, window moves),
+  /// and logs the events (subsystem "anchored-overlay-kit", category "trace"). For diagnosing
+  /// presentation glitches from a screen recording; it costs frames itself, so never ship it on.
   public static var debugTrace = false
   /// Adds a caller event to the trace (no-op when `debugTrace` is off).
   public func traceEvent(_ text: String) { trace?.event(text) }
   private let host = KeyboardOverlayHost.shared
-  /// While the keyboard moves, geometry follows its progress (see `rideKeyboard`).
+  /// Opt-in (default off): while the keyboard animates, per-frame geometry follows its on-screen
+  /// progress instead of the spring, so a panel docked on the keyboard, or anchored to a view that
+  /// moves with it, travels and lands with it. To read that progress the controller adds a 1 pt
+  /// invisible view to the source window's root view, pinned to its keyboard layout guide, for
+  /// as long as the overlay is presented. Not needed for `beginEditing` / `endEditing` on iOS 26
+  /// and later, which commit their motion to Core Animation on the keyboard's own curve.
+  public var followsKeyboardAnimation = false {
+    didSet {
+      guard followsKeyboardAnimation != oldValue else { return }
+      if followsKeyboardAnimation, surface != nil, let source { keyboardProbe.install(in: source) }
+      if !followsKeyboardAnimation { keyboardProbe.remove(); ride = nil }
+    }
+  }
   private let keyboardProbe = OverlayKeyboardProbe()
   private struct KeyboardRide { var from: [CGFloat]; var to: [CGFloat]; var start: CGFloat; var end: CGFloat }
   private var ride: KeyboardRide?
@@ -152,7 +165,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     controller.view = view
     contentController = controller
     if Self.debugTrace { trace = trace ?? OverlayDebugTrace(); trace?.event("present") }
-    keyboardProbe.install(in: window)
+    if followsKeyboardAnimation { keyboardProbe.install(in: window) }
     refresh()
     guard surface === view else { return .unavailable }
     let origin = anchor.convert(anchor.bounds, to: window)
@@ -493,7 +506,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
       focusEditorIfReady()
       let snapshot = captureGeometry()
       if let trace, snapshot?.keyboardFrame != geometrySnapshot?.keyboardFrame { traceProbeFrames = 3; trace.event("kb \(snapshot?.keyboardFrame.map { Int($0.minY) } ?? -1)") }
-      if traceProbeFrames > 0, let trace { traceProbeFrames -= 1; trace.event(keyboardProbe.state) }
+      if traceProbeFrames > 0, let trace { traceProbeFrames -= 1; if followsKeyboardAnimation { trace.event(keyboardProbe.state) } }
       if refreshNeeded || snapshot != geometrySnapshot {
         geometrySnapshot = snapshot
         refresh()

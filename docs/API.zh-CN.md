@@ -31,6 +31,8 @@ func present(content: UIView, anchoredTo anchor: UIView, preferredSize: CGSize,
 | `dismissLabel` | Required | 关闭弹层的本地化无障碍标签。 |
 | `allowsKeyboardOverlap` | true | 尝试覆盖键盘；false 保留在应用窗口中。 |
 | `anchorTransition` | .none | `.none` 或 `.fade`；后者淡出原触发按钮，在清理时恢复原 alpha。 |
+| `followsKeyboardAnimation` | false | 键盘动画期间，逐帧几何跟随键盘在屏幕上的实际进度，停靠在键盘上（或锚定在随键盘移动的视图上）的面板会与键盘同时到位。展示期间会在源窗口的根视图中加入一个贴在键盘布局参考线上的 1 pt 不可见视图。iOS 26 及以上的编辑过渡不需要它。 |
+| `debugTrace`（静态） | false | 诊断用：在应用窗口和键盘窗口显示帧编号和最近事件（焦点耗时、主线程卡顿、窗口切换），并以 subsystem `anchored-overlay-kit` 记录日志。本身会消耗帧，不要在正式版本中打开。 |
 | `isPresented` | Read-only | 是否存在弹层，包括正在关闭的阶段。 |
 | `resolvedFrame` | nil / read-only | 源窗口坐标中的目标矩形，不是动画中间帧。 |
 | `placement` | nil / read-only | 实际 `OverlayPlacement`，展示期间读取。 |
@@ -47,7 +49,7 @@ func update(layout: OverlayLayout, appearance: OverlayAppearance,
 func invalidateContentSize(transition: OverlayTransition = .spring)
 ```
 
-layout / appearance 参数必须提供。更新不会重新挂载内容。`update` 同时更新几何和外观；其键盘策略为 `nil` 时保持原值。`.spring` 被打断时保留当前运动状态，`.immediate` 立即更新几何。UIKit 自然尺寸变化后调用 `invalidateContentSize`。键盘移动期间，面板的位置和尺寸跟随键盘的进度而不是弹簧，因此停靠在键盘上、或锚定在随键盘移动的视图上的面板会与键盘同时到位。主线程卡顿后运动只前进一帧，卡顿表现为短暂停顿而不是跳动。iOS 26 及以上，`beginEditing` / `endEditing` 会在切换焦点之前把运动交给 Core Animation；若键盘在同一轮中移动，则沿用键盘的时长和曲线，因此焦点切换在主线程上的工作不会让运动停住；这段运动期间点击判定使用目标位置。“减弱动态效果”会立即更新几何，并保留淡入淡出。
+layout / appearance 参数必须提供。更新不会重新挂载内容。`update` 同时更新几何和外观；其键盘策略为 `nil` 时保持原值。`.spring` 被打断时保留当前运动状态，`.immediate` 立即更新几何。UIKit 自然尺寸变化后调用 `invalidateContentSize`。开启 `followsKeyboardAnimation` 时，键盘移动期间面板的位置和尺寸跟随键盘的进度而不是弹簧，因此停靠在键盘上、或锚定在随键盘移动的视图上的面板会与键盘同时到位。主线程卡顿后运动只前进一帧，卡顿表现为短暂停顿而不是跳动。iOS 26 及以上，`beginEditing` / `endEditing` 会在切换焦点之前把运动交给 Core Animation；若键盘在同一轮中移动，则沿用键盘的时长和曲线，因此焦点切换在主线程上的工作不会让运动停住；这段运动期间点击判定使用目标位置。“减弱动态效果”会立即更新几何，并保留淡入淡出。
 
 ### 在面板内编辑
 

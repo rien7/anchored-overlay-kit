@@ -31,6 +31,8 @@ func present(content: UIView, anchoredTo anchor: UIView, preferredSize: CGSize,
 | `dismissLabel` | Required | Localized accessibility label for closing the overlay. |
 | `allowsKeyboardOverlap` | true | Try keyboard hosting; false keeps the surface in the app window. |
 | `anchorTransition` | .none | `.none` or `.fade`; fade hides the original trigger and restores its captured alpha on cleanup. |
+| `followsKeyboardAnimation` | false | While the keyboard animates, per-frame geometry follows its on-screen progress, so a panel docked on the keyboard (or anchored to a view moving with it) lands with it. Adds a 1 pt invisible view, pinned to the keyboard layout guide, to the source window's root view while presented. Not needed for editing transitions on iOS 26+. |
+| `debugTrace` (static) | false | Diagnostics: on-screen frame counters for the app and keyboard windows with recent events (focus timing, stalls, window moves), also logged under subsystem `anchored-overlay-kit`. Costs frames; never ship it on. |
 | `isPresented` | Read-only | Whether a surface exists, including during dismissal. |
 | `resolvedFrame` | nil / read-only | Destination frame in source-window coordinates, not the intermediate animation frame. |
 | `placement` | nil / read-only | Actual `OverlayPlacement`; inspect while presented. |
@@ -47,7 +49,7 @@ func update(layout: OverlayLayout, appearance: OverlayAppearance,
 func invalidateContentSize(transition: OverlayTransition = .spring)
 ```
 
-All layout/appearance arguments are required. Updates retain mounted content. `update` changes geometry and appearance together; its optional keyboard policy leaves the previous value unchanged when `nil`. `.spring` preserves current motion when interrupted; `.immediate` snaps geometry. Call `invalidateContentSize` after UIKit fitting changes. While the keyboard is moving, the panel's frame follows the keyboard's progress instead of the spring, so a panel docked on it, or anchored to something that moves with it, arrives with it. After a main-thread stall the motion resumes by one frame, so a stall reads as a pause rather than a jump. On iOS 26 and later, `beginEditing` / `endEditing` hand their motion to Core Animation before the focus change runs, on the keyboard's own duration and curve when it moves in the same turn, so the focus change's main-thread work does not freeze it; hit testing uses the destination frame during that motion. Reduce Motion snaps geometry and retains a fade.
+All layout/appearance arguments are required. Updates retain mounted content. `update` changes geometry and appearance together; its optional keyboard policy leaves the previous value unchanged when `nil`. `.spring` preserves current motion when interrupted; `.immediate` snaps geometry. Call `invalidateContentSize` after UIKit fitting changes. With `followsKeyboardAnimation` on, while the keyboard is moving the panel's frame follows the keyboard's progress instead of the spring, so a panel docked on it, or anchored to something that moves with it, arrives with it. After a main-thread stall the motion resumes by one frame, so a stall reads as a pause rather than a jump. On iOS 26 and later, `beginEditing` / `endEditing` hand their motion to Core Animation before the focus change runs, on the keyboard's own duration and curve when it moves in the same turn, so the focus change's main-thread work does not freeze it; hit testing uses the destination frame during that motion. Reduce Motion snaps geometry and retains a fade.
 
 ### Editing inside the panel
 
