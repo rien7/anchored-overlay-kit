@@ -49,6 +49,18 @@ func invalidateContentSize(transition: OverlayTransition = .spring)
 
 All layout/appearance arguments are required. Updates retain mounted content. `update` changes geometry and appearance together; its optional keyboard policy leaves the previous value unchanged when `nil`. `.spring` preserves current motion when interrupted; `.immediate` snaps geometry. Call `invalidateContentSize` after UIKit fitting changes. Reduce Motion snaps geometry and retains a fade.
 
+### Editing inside the panel
+
+```swift
+var isEditing: Bool { get }
+func beginEditing(_ responder: UIResponder, layout: OverlayLayout, appearance: OverlayAppearance? = nil,
+                  returningFocusTo: UIResponder? = nil, transition: OverlayTransition = .spring)
+func endEditing(layout: OverlayLayout, appearance: OverlayAppearance? = nil,
+                transition: OverlayTransition = .spring)
+```
+
+For a field inside the content, such as a search field. `beginEditing` turns keyboard overlap off and moves the panel to `layout`, which rests above the keyboard. `responder` becomes first responder once the surface is in the app window. A panel hosted over the keyboard stays there until its animated frame has risen clear of the keyboard, so it is never covered on the way. `returningFocusTo` (usually the editor that owned the keyboard) gets first responder back when editing ends or the overlay closes, so the keyboard stays up; without it the field resigns. `endEditing` restores the keyboard policy and moves to `layout`. A nil appearance leaves the current one.
+
 For ProMotion timing hints, enable the Boolean `CADisableMinimumFrameDurationOnPhone`
 in the app's Info.plist, as the example does. Actual refresh rates remain controlled
 by the system. See [Apple's ProMotion guidance](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays).
@@ -183,6 +195,9 @@ func present(_ page: OverlayPage, anchoredTo anchor: UIView,
   -> OverlayPresentationResult
 func push(_ page: OverlayPage, transition: OverlayTransition = .spring)
 func back(transition: OverlayTransition = .spring)
+func beginEditing(_ responder: UIResponder, layout: OverlayLayout,
+                  returningFocusTo: UIResponder? = nil, transition: OverlayTransition = .spring)
+func endEditing(transition: OverlayTransition = .spring)
 ```
 
 | Parameter / member | Default | Meaning |
@@ -201,7 +216,7 @@ func back(transition: OverlayTransition = .spring)
 | `pageID` | nil / read-only | Active page ID. |
 | `canGoBack` | Read-only | Whether history contains a previous page. |
 
-Use push/back for internal navigation, not another present. Presenting again begins a new retained-page lifetime. Pushing the current ID does nothing; back at the root does nothing. Inactive pages cannot receive touches or accessibility focus. Cached views are released on dismissal, while app models may survive. Page bodies default to no scaling; opt into `contentScaling: .fit` for visual mapping. Container geometry, clipping and content visibility share one animation clock. SwiftUI models update in place; replacing a factory does not recreate a cached ID.
+`beginEditing` keeps the current page and moves it to `layout` (see [Editing inside the panel](#editing-inside-the-panel)). `endEditing`, push and back end editing and return focus before the page's own layout applies. Use push/back for internal navigation, not another present. Presenting again begins a new retained-page lifetime. Pushing the current ID does nothing; back at the root does nothing. Inactive pages cannot receive touches or accessibility focus. Cached views are released on dismissal, while app models may survive. Page bodies default to no scaling; opt into `contentScaling: .fit` for visual mapping. Container geometry, clipping and content visibility share one animation clock. SwiftUI models update in place; replacing a factory does not recreate a cached ID.
 
 ### Page motion
 

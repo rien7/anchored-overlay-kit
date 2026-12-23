@@ -104,7 +104,23 @@ public enum OverlayPageTransitionStyle: Sendable {
     show(history[history.count - 1], transition: transition)
   }
 
+  /// Edit inside the current page (e.g. its search field); see
+  /// `AnchoredOverlayController.beginEditing`. The page keeps its content and moves to
+  /// `layout` above the keyboard. Navigating or `endEditing` restores the page's own layout.
+  public func beginEditing(_ responder: UIResponder, layout: OverlayLayout,
+                           returningFocusTo returnFocus: UIResponder? = nil, transition: OverlayTransition = .spring) {
+    guard controller.canUpdate(content: host), !history.isEmpty else { return }
+    controller.beginEditing(responder, layout: layout, returningFocusTo: returnFocus, transition: transition)
+  }
+
+  public func endEditing(transition: OverlayTransition = .spring) {
+    guard controller.canUpdate(content: host), let page = history.last else { return }
+    controller.endEditing(layout: page.layout, transition: transition)
+  }
+
   private func show(_ page: OverlayPage, transition: OverlayTransition) {
+    // Leaving a page ends its editing: focus returns before the exchange begins.
+    controller.stopEditing()
     pageID = page.id
     let currentHost = host
     currentHost.show(page, animated: transition == .spring)

@@ -62,6 +62,12 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   private var restoreDestination: (() -> Void)?
   private var continuation: OverlayContinuation?
   private var generation = 0
+  private weak var editor: UIResponder?
+  private weak var editorReturnFocus: UIResponder?
+  private var editorFocusPending = false
+  private var editorSavedOverlap: Bool?
+  /// Leaving the keyboard window waits until the moving panel clears the keyboard.
+  private var rehostPending = false
   private let host = KeyboardOverlayHost.shared
 
   public override init() {
@@ -170,6 +176,60 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     self.appearance = appearance
     measurementDirty = true
     requestRefresh(transition: transition)
+  }
+
+  /// True between `beginEditing` and `endEditing` (or the close that ends it).
+  public var isEditing: Bool { editorSavedOverlap != nil }
+
+  /// Edit inside the panel, e.g. a search field. The panel moves to `layout` above the
+  /// keyboard (keyboard overlap is off while editing), and `responder` becomes first
+  /// responder once the surface is in the app window: a panel hosted over the keyboard
+  /// stays there until it has risen clear of it, so it is never covered on the way.
+  /// `returningFocusTo` gets focus back when editing ends or the overlay closes, keeping
+  /// the keyboard up for that editor; without it, the field resigns.
+  public func beginEditing(_ responder: UIResponder, layout: OverlayLayout, appearance: OverlayAppearance? = nil,
+                           returningFocusTo returnFocus: UIResponder? = nil, transition: OverlayTransition = .spring) {
+    guard let view = surface, !closing else { return }
+    if editorSavedOverlap == nil { editorSavedOverlap = view.allowsKeyboardOverlap }
+    editor = responder
+    editorReturnFocus = returnFocus
+    editorFocusPending = true
+    if let appearance {
+      update(layout: layout, appearance: appearance, allowsKeyboardOverlap: false, transition: transition)
+    } else {
+      view.allowsKeyboardOverlap = false
+      updateLayout(layout, transition: transition)
+    }
+  }
+
+  /// Hands focus back (see `beginEditing`), restores the keyboard policy and moves to `layout`.
+  public func endEditing(layout: OverlayLayout, appearance: OverlayAppearance? = nil,
+                         transition: OverlayTransition = .spring) {
+    guard surface != nil, !closing, isEditing else { return }
+    stopEditing()
+    if let appearance { update(layout: layout, appearance: appearance, transition: transition) }
+    else { updateLayout(layout, transition: transition) }
+  }
+
+  /// Restores focus and the keyboard policy without moving the panel.
+  func stopEditing() {
+    guard isEditing else { return }
+    let responder = editor
+    let returnFocus = editorReturnFocus
+    editor = nil; editorReturnFocus = nil; editorFocusPending = false
+    if let overlap = editorSavedOverlap { surface?.allowsKeyboardOverlap = overlap }
+    editorSavedOverlap = nil
+    // Transfer first responder directly so a shared keyboard stays up between editors.
+    guard let responder, responder.isFirstResponder else { return }
+    if let returnFocus, returnFocus.becomeFirstResponder() { return }
+    responder.resignFirstResponder()
+  }
+
+  private func focusEditorIfReady() {
+    guard editorFocusPending, !closing, !rehostPending, let view = surface, let source,
+          view.superview === source, let editor else { return }
+    editorFocusPending = false
+    if !editor.isFirstResponder { _ = editor.becomeFirstResponder() }
   }
 
   public func invalidateContentSize(transition: OverlayTransition = .spring) {
@@ -311,6 +371,8 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     finishingGeneration = generation
     closing = true
     dismissalResult = reason
+    // Hand focus back first so the keyboard stays with the caller's editor.
+    stopEditing()
     guard animated else { finishDismiss(); return }
     let rect = anchor.flatMap { a in source.map { a.convert(a.bounds, to: $0) } } ?? view.menuFrame
     if UIAccessibility.isReduceMotionEnabled {
@@ -347,6 +409,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     closing = false
     closingDestination = nil
     followsClosingDestination = false
+    rehostPending = false
     // Client lifecycle callbacks may present a replacement. Finish clearing the
     // old presentation first so it cannot remove or mutate the new surface.
     removedController?.presentedViewController?.dismiss(animated: false)
@@ -377,10 +440,11 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   fileprivate func tick(_ link: CADisplayLink) {
     if !closing {
       let snapshot = captureGeometry()
-      if refreshNeeded || snapshot != geometrySnapshot {
+      if refreshNeeded || rehostPending || snapshot != geometrySnapshot {
         geometrySnapshot = snapshot
         refresh()
       }
+      focusEditorIfReady()
     }
     // UIKit may reinsert keyboard content into the same host after system UI.
     // Geometry and window identity can remain unchanged, so ordering must be
@@ -532,6 +596,21 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
         reason = .overlapDisabled
       }
     } else { placement = .inAppWindow }
+    // Geometry follows the requested placement; hosting may lag it (see below).
+    let avoidsKeyboard = placement == .aboveKeyboard
+    rehostPending = false
+    if destination === source, let current = view.superview as? UIWindow, current !== source, !current.isHidden,
+       let keyboard, motion.count == Self.components,
+       // Only while there is room above the keyboard for the panel to settle into.
+       keyboard.minY - 8 > source.bounds.minY + source.safeAreaInsets.top + 8,
+       motion[1].value + max(0, motion[3].value) > keyboard.minY + 0.5 {
+      // Leaving the keyboard host now would put the still-overlapping panel under the
+      // keyboard. Stay over it until the panel has moved clear; tick re-checks each frame.
+      destination = current
+      placement = .overKeyboard
+      reason = nil
+      rehostPending = true
+    }
     if let placement {
       let state = OverlayPlacementState(placement: placement, fallbackReason: reason)
       if placementState != state {
@@ -570,7 +649,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     if let margin = layout.position.edgeInset {
       bottom = source.bounds.maxY - max(0, finite(margin))
     }
-    if placement == .aboveKeyboard, let keyboard { bottom = min(bottom, keyboard.minY - 8) }
+    if avoidsKeyboard, let keyboard { bottom = min(bottom, keyboard.minY - 8) }
     var inset: CGFloat = 16
     var desiredWidth: CGFloat
     switch layout.width {
@@ -656,7 +735,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     case .concentric(let fallback):
       topRadius = fallback; bottomRadius = fallback
       if #available(iOS 26.0, *), let margin = layout.position.edgeInset,
-         placement != .aboveKeyboard,
+         !avoidsKeyboard,
          abs(rect.minX - source.bounds.minX - max(0, finite(margin))) < 0.5,
          abs(source.bounds.maxX - rect.maxX - max(0, finite(margin))) < 0.5 {
         concentric = 1
@@ -665,7 +744,7 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
     case .bottomConcentric(let top, let fallback):
       topRadius = top; bottomRadius = fallback
       if #available(iOS 26.0, *), let margin = layout.position.edgeInset,
-         placement != .aboveKeyboard,
+         !avoidsKeyboard,
          abs(rect.minX - source.bounds.minX - max(0, finite(margin))) < 0.5,
          abs(source.bounds.maxX - rect.maxX - max(0, finite(margin))) < 0.5 {
         concentric = 1

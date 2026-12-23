@@ -49,6 +49,18 @@ func invalidateContentSize(transition: OverlayTransition = .spring)
 
 layout / appearance 参数必须提供。更新不会重新挂载内容。`update` 同时更新几何和外观；其键盘策略为 `nil` 时保持原值。`.spring` 被打断时保留当前运动状态，`.immediate` 立即更新几何。UIKit 自然尺寸变化后调用 `invalidateContentSize`。“减弱动态效果”会立即更新几何，并保留淡入淡出。
 
+### 在面板内编辑
+
+```swift
+var isEditing: Bool { get }
+func beginEditing(_ responder: UIResponder, layout: OverlayLayout, appearance: OverlayAppearance? = nil,
+                  returningFocusTo: UIResponder? = nil, transition: OverlayTransition = .spring)
+func endEditing(layout: OverlayLayout, appearance: OverlayAppearance? = nil,
+                transition: OverlayTransition = .spring)
+```
+
+用于内容中的输入框，例如搜索框。`beginEditing` 关闭键盘覆盖，把面板移到 `layout`，停在键盘上方。弹层进入应用窗口后，`responder` 成为第一响应者。覆盖在键盘上的面板会留在键盘宿主中，直到动画中的位置完全离开键盘，过程中不会被键盘遮挡。`returningFocusTo`（通常是原本持有键盘的编辑器）在编辑结束或弹层关闭时重新获得焦点，键盘保持不动；未提供时输入框直接放弃焦点。`endEditing` 恢复键盘策略并移到 `layout`。appearance 为 nil 时保持当前外观。
+
 如需启用 ProMotion 时序提示，在应用 Info.plist 中将布尔键
 `CADisableMinimumFrameDurationOnPhone` 设为 true，示例工程已启用。实际刷新率仍由系统控制，
 参考 [Apple 的 ProMotion 指引](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays)。
@@ -183,6 +195,9 @@ func present(_ page: OverlayPage, anchoredTo anchor: UIView,
   -> OverlayPresentationResult
 func push(_ page: OverlayPage, transition: OverlayTransition = .spring)
 func back(transition: OverlayTransition = .spring)
+func beginEditing(_ responder: UIResponder, layout: OverlayLayout,
+                  returningFocusTo: UIResponder? = nil, transition: OverlayTransition = .spring)
+func endEditing(transition: OverlayTransition = .spring)
 ```
 
 | 参数 / 成员 | 默认值 | 含义 |
@@ -201,7 +216,7 @@ func back(transition: OverlayTransition = .spring)
 | `pageID` | nil / read-only | 当前页面 ID。 |
 | `canGoBack` | Read-only | 是否有可返回的上一页。 |
 
-内部导航使用 push / back，不要重新 present。重新展示会开始新的页面缓存生命周期。push 当前 ID 或在根页面 back 不执行操作。非活动页面不接收触摸和无障碍焦点。关闭时释放缓存视图，应用模型可继续持有。页面内容默认不缩放，可通过 `contentScaling: .fit` 启用视觉映射；容器几何、裁切和内容显隐使用同一动画时钟。SwiftUI 模型可原位更新，替换工厂不会重建已经缓存的 ID。
+`beginEditing` 保留当前页面并移到 `layout`（见[在面板内编辑](#在面板内编辑)）。`endEditing`、push 和 back 会先结束编辑并交还焦点，再应用页面自己的布局。内部导航使用 push / back，不要重新 present。重新展示会开始新的页面缓存生命周期。push 当前 ID 或在根页面 back 不执行操作。非活动页面不接收触摸和无障碍焦点。关闭时释放缓存视图，应用模型可继续持有。页面内容默认不缩放，可通过 `contentScaling: .fit` 启用视觉映射；容器几何、裁切和内容显隐使用同一动画时钟。SwiftUI 模型可原位更新，替换工厂不会重建已经缓存的 ID。
 
 ### 页面动效
 
