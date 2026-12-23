@@ -795,7 +795,8 @@ public enum OverlayDestinationVisibility: Sendable { case unchanged, hideDuringT
   private func coverWindowChange(of panel: UIView, in window: UIWindow) {
     rehostCover?.removeFromSuperview()
     let screen = window.screen
-    guard !panel.bounds.isEmpty, let image = screen.snapshotView(afterScreenUpdates: false) else { return }
+    guard !panel.bounds.isEmpty else { return }
+    let image = screen.snapshotView(afterScreenUpdates: false)
     // Include the glass rim and shadow just outside the panel; it is static around it too.
     let rect = panel.convert(panel.bounds, to: window).insetBy(dx: -8, dy: -8)
     let onScreen = window.convert(rect, to: screen.coordinateSpace)
